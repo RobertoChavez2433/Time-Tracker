@@ -30,7 +30,7 @@ Expected Data safety answers for MVP:
 
 - Location: collected locally for app functionality.
 - Activity recognition: used locally for app functionality.
-- Data sharing: none for MVP.
+- Data sharing: optional date/project summaries are sent to the user's explicitly configured HTTPS receiver. Local tracking works without this connection. No routes, home coordinates, or speed history are exported.
 - Data deletion: user should be able to delete local sessions/settings before production release.
 
 Reference: https://support.google.com/googleplay/android-developer/answer/10144311

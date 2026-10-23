@@ -68,6 +68,7 @@ class SettingsViewModel @Inject constructor(
     )
     var legacyBackupPassphrase by mutableStateOf("")
     var notionToken by mutableStateOf("")
+    var receiverToken by mutableStateOf("")
     private val editedAnchorDate = MutableStateFlow<String?>(null)
     private val editedCadence = MutableStateFlow<PayPeriodCadence?>(null)
     private val statusMessage = MutableStateFlow("")
@@ -115,10 +116,12 @@ class SettingsViewModel @Inject constructor(
             hubProviderGateState = sync.settings.providerGateState,
             hubTransport = sync.settings.transportKind,
             hubSyncStatus = "${sync.status.pending} pending · ${sync.status.failed} failed · " +
-                "${sync.status.accepted} accepted — ${sync.status.lastMessage}",
+                "${sync.status.accepted} received — ${sync.status.lastMessage}",
             hubDailyLogId = sync.settings.dailyLogDatabaseId,
             hubProjectsId = sync.settings.projectsDatabaseId,
             hubTimeRecordsId = sync.settings.timeRecordsDatabaseId,
+            hubReceiverEndpoint = sync.settings.receiverEndpoint,
+            hubReceiverConfigured = workHubSettingsGateway.hasReceiverToken(),
             hubFailedCount = sync.status.failed,
             hubFallbackConfigured = workHubSettingsGateway.hasNotionToken() &&
                 listOf(sync.settings.dailyLogDatabaseId, sync.settings.projectsDatabaseId, sync.settings.timeRecordsDatabaseId)
@@ -336,6 +339,17 @@ class SettingsViewModel @Inject constructor(
             .onFailure { statusMessage.value = it.message ?: "Could not save the fallback connection." }
     }
 
+    fun saveHubReceiver(endpoint: String) {
+        launchAction("receiver") {
+            runCatching { withContext(Dispatchers.IO) { workHubSettingsGateway.saveReceiver(endpoint, receiverToken) } }
+                .onSuccess {
+                    receiverToken = ""
+                    statusMessage.value = "Receiver connection saved. All available history is queued for delivery."
+                }
+                .onFailure { statusMessage.value = "Could not save the receiver connection. Check the address and credential." }
+        }
+    }
+
     fun syncHubNow() {
         launchAction("sync") {
             runCatching { workHubSettingsGateway.syncNow() }
@@ -343,7 +357,8 @@ class SettingsViewModel @Inject constructor(
                     statusMessage.value = if (it == null) {
                         "No eligible Work Hub records are pending."
                     } else {
-                        "Work Hub transfer ${it.transferId.take(8)} created."
+                        if (it.acceptedRevisions.isNotEmpty()) "Receiver confirmed durable receipt. Filing may still be pending."
+                        else "Work Hub transfer ${it.transferId.take(8)} created."
                     }
                 }
                 .onFailure { statusMessage.value = it.message ?: "Work Hub sync failed." }
@@ -353,7 +368,7 @@ class SettingsViewModel @Inject constructor(
     fun fullResyncHub() {
         launchAction("sync") {
             runCatching { workHubSettingsGateway.fullResync() }
-                .onSuccess { statusMessage.value = "Full Work Hub resync queued from the activation date." }
+                .onSuccess { statusMessage.value = "All available Work Hub history queued for resync." }
                 .onFailure { statusMessage.value = it.message ?: "Full Work Hub resync failed." }
         }
     }
@@ -400,11 +415,13 @@ data class SettingsUiState(
     val hubActivationDate: String = "",
     val hubOutboxConfigured: Boolean = false,
     val hubProviderGateState: HubProviderGateState = HubProviderGateState.NOT_RUN,
-    val hubTransport: HubTransportKind = HubTransportKind.DOCUMENT_TREE,
+    val hubTransport: HubTransportKind = HubTransportKind.RECEIVER,
     val hubSyncStatus: String = "Not configured",
     val hubDailyLogId: String = "",
     val hubProjectsId: String = "",
     val hubTimeRecordsId: String = "",
+    val hubReceiverEndpoint: String = "",
+    val hubReceiverConfigured: Boolean = false,
     val hubFailedCount: Int = 0,
     val hubFallbackConfigured: Boolean = false,
     val statusMessage: String = "",

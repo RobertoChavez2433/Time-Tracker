@@ -37,7 +37,7 @@ internal fun LazyListScope.hubOverview(state: SettingsUiState, viewModel: Settin
     item {
         SettingsGroup("Connection settings") {
             if (state.hubOutboxConfigured || state.hubReady) {
-                SettingsLink("Edit connection", "Folder and first sync date", "settings_hub_edit", { open("hub_setup") })
+                SettingsLink("Edit connection", "Receiver address and credential", "settings_hub_edit", { open("hub_setup") })
                 SettingsDivider()
             }
             SettingsLink(
@@ -53,13 +53,7 @@ internal fun LazyListScope.hubOverview(state: SettingsUiState, viewModel: Settin
 internal fun LazyListScope.hubAdvanced(state: SettingsUiState, viewModel: SettingsViewModel, open: (String) -> Unit) {
     item {
         SettingsGroup("Troubleshooting") {
-            SettingsLink("Connection checks", "Folder access and work-phone verification", "settings_hub_checks", { open("hub_checks") })
-            if (state.hubFallbackAllowed) {
-                SettingsDivider()
-                SettingsLink("Notion fallback", "Available after the failed OneDrive check", "settings_hub_fallback", {
-                    open("hub_fallback")
-                })
-            }
+            SettingsLink("Receiver connection", "Address and encrypted credential", "settings_receiver_edit", { open("hub_setup") })
         }
     }
     item { SettingsNote(state.hubSyncStatus) }
@@ -70,7 +64,7 @@ internal fun LazyListScope.hubAdvanced(state: SettingsUiState, viewModel: Settin
                 enabled = state.runningAction == null,
                 modifier = Modifier.testTag("settings_hub_resync"),
             ) {
-                Text("Resync from first sync date")
+                Text("Resync all available history")
             }
         }
     }

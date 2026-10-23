@@ -31,17 +31,23 @@ class SettingsRedesignTest {
     @get:Rule val dispatcher = MainDispatcherRule()
 
     @Test fun `sync remains unavailable until all connection prerequisites are met`() {
-        val pending = SettingsUiState(hubActivationDate = "2026-08-01", hubOutboxConfigured = true)
+        val pending = SettingsUiState(hubTransport = HubTransportKind.DOCUMENT_TREE, hubOutboxConfigured = true)
         assertFalse(pending.hubReady)
         assertFalse(pending.copy(hubProviderGateState = HubProviderGateState.BASIC_PASSED).hubReady)
         val verified = pending.copy(hubProviderGateState = HubProviderGateState.FULL_PASSED)
         assertTrue(verified.hubReady)
-        assertFalse(verified.copy(hubActivationDate = "").hubReady)
         assertFalse(verified.copy(hubOutboxConfigured = false).hubReady)
         val fallback = pending.copy(hubTransport = HubTransportKind.DIRECT_NOTION, hubFallbackConfigured = true)
         assertFalse(fallback.hubReady)
-        assertTrue(fallback.copy(hubProviderGateState = HubProviderGateState.BASIC_FAILED).hubReady)
+        assertFalse(fallback.copy(hubProviderGateState = HubProviderGateState.BASIC_FAILED).hubReady)
         assertFalse(fallback.copy(hubProviderGateState = HubProviderGateState.BASIC_FAILED, hubFallbackConfigured = false).hubReady)
+    }
+
+    @Test fun `receiver requires both address and credential but no history cutoff`() {
+        val receiver = SettingsUiState(hubReceiverEndpoint = "https://receiver.example", hubReceiverConfigured = true)
+        assertTrue(receiver.hubReady)
+        assertFalse(receiver.copy(hubReceiverConfigured = false).hubReady)
+        assertFalse(receiver.copy(hubReceiverEndpoint = "").hubReady)
     }
 
     @Test fun `permission summary never reports ready with a missing prerequisite`() {

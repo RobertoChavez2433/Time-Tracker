@@ -9,6 +9,7 @@ import com.robertochavez.timetracker.core.sync.HubSyncStatus
 import com.robertochavez.timetracker.core.sync.HubTransferResult
 import com.robertochavez.timetracker.core.sync.HubTransportKind
 import com.robertochavez.timetracker.core.sync.NotionTokenStore
+import com.robertochavez.timetracker.core.sync.receiverEndpoint
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import java.time.LocalDate
@@ -19,6 +20,8 @@ interface WorkHubSettingsGateway {
     val settings: Flow<HubSyncSettings>
     val status: Flow<HubSyncStatus>
     fun hasNotionToken(): Boolean = false
+    fun hasReceiverToken(): Boolean = false
+    suspend fun saveReceiver(endpoint: String, token: String) = Unit
     fun setActivationDate(value: LocalDate?)
     fun setOutboxTree(uri: Uri)
     fun verifyProvider(): Boolean
@@ -41,6 +44,15 @@ class RealWorkHubSettingsGateway @Inject constructor(
     override val settings = settingsStore.settings
     override val status = coordinator.observeStatus()
     override fun hasNotionToken(): Boolean = runCatching { !tokenStore.read().isNullOrBlank() }.getOrDefault(false)
+    override fun hasReceiverToken(): Boolean = runCatching {
+        !tokenStore.readReceiver(settingsStore.current().receiverEndpoint).isNullOrBlank()
+    }.getOrDefault(false)
+    override suspend fun saveReceiver(endpoint: String, token: String) {
+        val normalized = receiverEndpoint(endpoint)
+        tokenStore.saveReceiver(token, normalized)
+        settingsStore.setReceiverEndpoint(normalized)
+        coordinator.queueFullResync()
+    }
     override fun setActivationDate(value: LocalDate?) = settingsStore.setActivationDate(value)
     override fun setOutboxTree(uri: Uri) = settingsStore.setOutboxTree(uri)
     override fun verifyProvider() = coordinator.verifyDocumentProvider()

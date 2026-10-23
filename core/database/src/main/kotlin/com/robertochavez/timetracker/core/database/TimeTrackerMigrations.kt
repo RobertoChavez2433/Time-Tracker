@@ -139,6 +139,15 @@ object TimeTrackerMigrations {
         }
     }
 
+    val MIGRATION_13_14: Migration = object : Migration(13, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `hub_sync_records` ADD COLUMN `revision` INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("ALTER TABLE `hub_sync_records` ADD COLUMN `sourceTimestampEpochMillis` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `hub_sync_records` ADD COLUMN `deleted` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("UPDATE `hub_sync_records` SET `sourceTimestampEpochMillis` = `createdAtEpochMillis`")
+        }
+    }
+
     val ALL: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -153,5 +162,6 @@ object TimeTrackerMigrations {
             MIGRATION_10_11,
             MIGRATION_11_12,
             MIGRATION_12_13,
+            MIGRATION_13_14,
         )
 }

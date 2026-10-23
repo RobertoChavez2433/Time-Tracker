@@ -25,14 +25,21 @@ class HubSyncSettingsStoreTest {
         context.getSharedPreferences("work_hub_sync", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
-    @Test fun `direct fallback requires a failed provider gate`() {
+    @Test fun `receiver replaces direct Notion even after failed provider checks`() {
         assertThrows(IllegalArgumentException::class.java) { store.setTransport(HubTransportKind.DIRECT_NOTION) }
 
         store.recordBasicProviderCheck(false)
-        store.setTransport(HubTransportKind.DIRECT_NOTION)
+        assertThrows(IllegalArgumentException::class.java) { store.setTransport(HubTransportKind.DIRECT_NOTION) }
+        store.setReceiverEndpoint("https://receiver.example/")
 
         assertEquals(HubProviderGateState.BASIC_FAILED, store.current().providerGateState)
-        assertEquals(HubTransportKind.DIRECT_NOTION, store.current().transportKind)
+        assertEquals(HubTransportKind.RECEIVER, store.current().transportKind)
+        assertEquals("https://receiver.example", HubSyncSettingsStore(context).current().receiverEndpoint)
+    }
+
+    @Test fun `receiver rejects addresses that could expose credentials or alter routing`() {
+        listOf("http://receiver.example", "https://user:password@receiver.example", "https://receiver.example/?token=secret", "https://receiver.example/path")
+            .forEach { value -> assertThrows(IllegalArgumentException::class.java) { store.setReceiverEndpoint(value) } }
     }
 
     @Test fun `basic pass does not claim full provider gate`() {

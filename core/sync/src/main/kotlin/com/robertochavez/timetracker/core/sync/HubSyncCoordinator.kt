@@ -1,7 +1,10 @@
 package com.robertochavez.timetracker.core.sync
 
 import com.robertochavez.timetracker.core.database.entity.HubSyncRecordEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -11,27 +14,47 @@ class HubSyncCoordinator @Inject constructor(
     private val repository: HubSyncRepository,
     private val settingsStore: HubSyncSettingsStore,
     private val documentTreeTransport: DocumentTreeHubSyncTransport,
-    private val directNotionTransport: DirectNotionHubSyncTransport,
     private val summaryEnqueuer: HubSummaryEnqueuer,
+    private val receiverTransport: ReceiverHubSyncTransport,
 ) {
+    private val syncMutex = Mutex()
     fun observeStatus(): Flow<HubSyncStatus> = repository.observeStatus()
 
-    suspend fun syncNow(): HubTransferResult? {
+    suspend fun syncNow(): HubTransferResult? = syncMutex.withLock { syncLocked() }
+
+    private suspend fun syncLocked(): HubTransferResult? {
+        val transport = selectedTransport()
         summaryEnqueuer.enqueueEligible()
         repository.requeueStaleTransfers()
-        val records = repository.transferable().filterByActivationDate(settingsStore.current())
+        val records = repository.transferable()
         if (records.isEmpty()) return null
-        val transport = selectedTransport()
-        return runCatching { transport.transfer(records) }
+        var lastResult: HubTransferResult? = null
+        records.chunked(ReceiverProtocol.MAX_RECORDS).forEach { batch ->
+            lastResult = transferBatch(transport, batch)
+        }
+        return lastResult
+    }
+
+    private suspend fun transferBatch(
+        transport: HubSyncTransport,
+        records: List<HubSyncRecordEntity>,
+    ): HubTransferResult = runCatching { transport.transfer(records) }
             .onSuccess { result ->
                 repository.transferred(records, result.transferId)
                 if (result.acceptedSourceIds.isNotEmpty() || result.rejected.isNotEmpty()) {
                     repository.applyReceipt(
-                        HubReceipt(result.transferId, result.acceptedSourceIds, result.rejected, java.time.Instant.now()),
+                        HubReceipt(
+                            result.transferId, result.acceptedSourceIds, result.rejected, java.time.Instant.now(),
+                            result.acceptedRevisions.ifEmpty {
+                                records.filter { it.sourceId in result.acceptedSourceIds }
+                                    .map { HubRevisionReceipt(it.sourceId, it.revision, it.contentHash) }.toSet()
+                            },
+                        ),
                     )
                 }
             }
             .onFailure { error ->
+                if (error is CancellationException) throw error
                 if (error is IOException) {
                     repository.transientFailure(records, error.message ?: "Sync failed")
                 } else {
@@ -39,10 +62,9 @@ class HubSyncCoordinator @Inject constructor(
                 }
             }
             .getOrThrow()
-    }
 
     suspend fun ingestReceipts(): Int {
-        val receipts = documentTreeTransport.readReceipts()
+        val receipts = selectedTransport().readReceipts()
         receipts.forEach { repository.applyReceipt(it) }
         return receipts.size
     }
@@ -52,15 +74,21 @@ class HubSyncCoordinator @Inject constructor(
     fun recordFullProviderGate(passed: Boolean) = settingsStore.recordFullProviderGate(passed)
 
     suspend fun fullResync(): HubTransferResult? {
-        repository.fullResync()
+        queueFullResync()
         return syncNow()
     }
+
+    suspend fun queueFullResync() = repository.fullResync()
 
     suspend fun discardFailed() = repository.discardFailed()
 
     private fun selectedTransport(): HubSyncTransport {
         val settings = settingsStore.current()
         return when (settings.transportKind) {
+            HubTransportKind.RECEIVER -> {
+                require(settings.receiverEndpoint.isNotBlank()) { "Configure the receiver connection first." }
+                receiverTransport
+            }
             HubTransportKind.DOCUMENT_TREE -> {
                 require(settings.providerGateState == HubProviderGateState.FULL_PASSED) {
                     "Complete the full work-phone OneDrive gate before enabling outbox sync."
@@ -68,20 +96,8 @@ class HubSyncCoordinator @Inject constructor(
                 documentTreeTransport
             }
             HubTransportKind.DIRECT_NOTION -> {
-                require(
-                    settings.providerGateState == HubProviderGateState.BASIC_FAILED ||
-                        settings.providerGateState == HubProviderGateState.FULL_FAILED,
-                ) { "Direct Notion is available only after the OneDrive provider gate fails." }
-                directNotionTransport
+                error("Direct Notion delivery has been replaced. Configure the receiver connection.")
             }
-        }
-    }
-
-    private fun List<HubSyncRecordEntity>.filterByActivationDate(settings: HubSyncSettings): List<HubSyncRecordEntity> {
-        val cutoff = settings.activationDate ?: return emptyList()
-        return filter { record ->
-            val date = Regex("\\d{4}-\\d{2}-\\d{2}").find(record.sourceId)?.value
-            date != null && !java.time.LocalDate.parse(date).isBefore(cutoff)
         }
     }
 }

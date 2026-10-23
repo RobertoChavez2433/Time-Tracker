@@ -19,12 +19,12 @@ class HubSyncScheduler @Inject constructor(@ApplicationContext private val conte
         workManager.enqueueUniquePeriodicWork(
             SYNC_WORK,
             ExistingPeriodicWorkPolicy.UPDATE,
-            PeriodicWorkRequestBuilder<HubSyncWorker>(15, TimeUnit.MINUTES).setConstraints(constraints).build(),
+            PeriodicWorkRequestBuilder<HubSyncWorker>(30, TimeUnit.MINUTES).setConstraints(constraints).build(),
         )
         workManager.enqueueUniquePeriodicWork(
             RECEIPT_WORK,
             ExistingPeriodicWorkPolicy.UPDATE,
-            PeriodicWorkRequestBuilder<HubReceiptWorker>(15, TimeUnit.MINUTES).setConstraints(constraints).build(),
+            PeriodicWorkRequestBuilder<HubReceiptWorker>(30, TimeUnit.MINUTES).setConstraints(constraints).build(),
         )
     }
 

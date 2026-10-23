@@ -4,7 +4,7 @@ import com.robertochavez.timetracker.core.database.dao.HubSyncRecordDao
 import com.robertochavez.timetracker.core.database.entity.HubSyncRecordEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import java.security.MessageDigest
+import org.json.JSONObject
 import java.time.Clock
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -20,26 +20,33 @@ class HubSyncRepository @Inject constructor(private val dao: HubSyncRecordDao, p
         )
     }
 
-    suspend fun enqueue(sourceId: String, type: HubPayloadType, json: String) {
+    suspend fun enqueue(sourceId: String, type: HubPayloadType, json: String, deleted: Boolean = false) {
         val now = clock.millis()
-        val hash = sha256(json)
-        val existing = dao.get(sourceId)
-        if (existing?.contentHash == hash) return
-        dao.upsert(
+        val canonical = ReceiverJson.canonical(JSONObject(json))
+        val hash = ReceiverJson.sha256(canonical)
+        dao.enqueueRevision(
             HubSyncRecordEntity(
                 sourceId = sourceId,
                 payloadType = type.name,
-                deterministicJson = json,
+                deterministicJson = canonical,
                 contentHash = hash,
                 state = HubSyncState.PENDING.name,
                 transferId = null,
                 attemptCount = 0,
-                createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
+                createdAtEpochMillis = now,
                 updatedAtEpochMillis = now,
                 lastAttemptAtEpochMillis = null,
                 sanitizedError = null,
+                sourceTimestampEpochMillis = now,
+                deleted = deleted,
             ),
         )
+    }
+
+    suspend fun tombstoneMissingSources(currentSourceIds: Set<String>) {
+        dao.getAll().filter { !it.deleted && it.sourceId !in currentSourceIds }.forEach { old ->
+            enqueue(old.sourceId, HubPayloadType.valueOf(old.payloadType), old.deterministicJson, deleted = true)
+        }
     }
 
     suspend fun transferable(): List<HubSyncRecordEntity> = dao.getTransferable()
@@ -50,11 +57,25 @@ class HubSyncRepository @Inject constructor(private val dao: HubSyncRecordDao, p
         update(records, HubSyncState.TRANSFERRED, transferId, null)
 
     suspend fun applyReceipt(receipt: HubReceipt) {
-        receipt.acceptedSourceIds.forEach { sourceId ->
-            dao.get(sourceId)?.let { update(listOf(it), HubSyncState.ACCEPTED, receipt.transferId, null) }
+        val exact = receipt.acceptedRevisions.associateBy { it.sourceId }
+        (receipt.acceptedSourceIds + exact.keys).forEach { sourceId ->
+            dao.get(sourceId)?.let { current ->
+                val revision = exact[sourceId]
+                val matches = if (revision != null) {
+                    current.revision == revision.revision && current.contentHash == revision.sha256
+                } else {
+                    // Legacy bridge receipts are safe only while the transfer
+                    // ID still belongs to the unchanged current snapshot.
+                    current.transferId == receipt.transferId
+                }
+                if (matches && current.transferId == receipt.transferId) {
+                    update(listOf(current), HubSyncState.ACCEPTED, receipt.transferId, null)
+                }
+            }
         }
         receipt.rejected.forEach { (sourceId, reason) ->
-            dao.get(sourceId)?.let { update(listOf(it), HubSyncState.FAILED, receipt.transferId, reason) }
+            dao.get(sourceId)?.takeIf { it.transferId == receipt.transferId }
+                ?.let { update(listOf(it), HubSyncState.FAILED, receipt.transferId, sanitize(reason)) }
         }
     }
 
@@ -65,9 +86,10 @@ class HubSyncRepository @Inject constructor(private val dao: HubSyncRecordDao, p
         val sanitized = sanitize(error)
         records.forEach { record ->
             val attemptCount = record.attemptCount + 1
-            dao.upsert(
+            dao.replaceIfCurrent(
+                record,
                 record.copy(
-                    state = if (attemptCount >= MAX_TRANSFER_ATTEMPTS) HubSyncState.FAILED.name else HubSyncState.PENDING.name,
+                    state = HubSyncState.PENDING.name,
                     transferId = null,
                     attemptCount = attemptCount,
                     updatedAtEpochMillis = now,
@@ -87,7 +109,8 @@ class HubSyncRepository @Inject constructor(private val dao: HubSyncRecordDao, p
     private suspend fun update(records: List<HubSyncRecordEntity>, state: HubSyncState, transferId: String?, error: String?) {
         val now = clock.millis()
         records.forEach { record ->
-            dao.upsert(
+            dao.replaceIfCurrent(
+                record,
                 record.copy(
                     state = state.name,
                     transferId = transferId ?: record.transferId,
@@ -100,13 +123,9 @@ class HubSyncRepository @Inject constructor(private val dao: HubSyncRecordDao, p
         }
     }
 
-    private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
-
     private fun sanitize(value: String): String = value.replace(Regex("[\\r\\n]+"), " ").take(240)
 
     private companion object {
         const val STALE_TRANSFER_MILLIS = 24L * 60L * 60L * 1_000L
-        const val MAX_TRANSFER_ATTEMPTS = 6
     }
 }

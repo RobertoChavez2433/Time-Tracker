@@ -38,7 +38,7 @@ import com.robertochavez.timetracker.core.database.entity.WorkSiteSessionEntity
 )
 abstract class TimeTrackerDatabase : RoomDatabase() {
     companion object {
-        const val VERSION = 13
+        const val VERSION = 14
     }
 
     abstract fun homeLocationDao(): HomeLocationDao

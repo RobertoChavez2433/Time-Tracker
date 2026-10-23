@@ -1,13 +1,13 @@
 package com.robertochavez.timetracker.feature.settings
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,45 +16,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.robertochavez.timetracker.core.designsystem.TimeTrackerPrimaryButton
 import com.robertochavez.timetracker.core.designsystem.TimeTrackerTestTags
 import com.robertochavez.timetracker.core.sync.HubProviderGateState
-import com.robertochavez.timetracker.core.sync.HubTransportKind
 
 @Composable
-internal fun HubSetup(state: SettingsUiState, viewModel: SettingsViewModel, open: (String) -> Unit) {
-    val picker =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let(viewModel::setHubOutboxTree) }
-    SettingsGroup("1 · Outbox folder") {
-        SettingsLink(
-            if (state.hubOutboxConfigured) "Change outbox folder" else "Choose outbox folder",
-            if (state.hubOutboxConfigured) "Folder selected · changing it requires verification again" else "Select your Work Hub folder",
-            TimeTrackerTestTags.SETTINGS_HUB_OUTBOX_BUTTON,
-            { picker.launch(null) },
+internal fun HubSetup(state: SettingsUiState, viewModel: SettingsViewModel) {
+    var endpoint by rememberSaveable(state.hubReceiverEndpoint) { mutableStateOf(state.hubReceiverEndpoint) }
+    SettingsGroup("Receiver connection") {
+        OutlinedTextField(
+            endpoint,
+            { endpoint = it },
+            label = { Text("HTTPS receiver address") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("settings_receiver_endpoint"),
+        )
+        OutlinedTextField(
+            viewModel.receiverToken,
+            { viewModel.receiverToken = it },
+            label = { Text("Receiver credential") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth().testTag("settings_receiver_credential"),
+        )
+        TimeTrackerPrimaryButton(
+            if (state.runningAction == "receiver") "Saving…" else "Save connection",
+            { viewModel.saveHubReceiver(endpoint) },
+            enabled = endpoint.isNotBlank() && viewModel.receiverToken.isNotBlank() && state.runningAction == null,
+            modifier = Modifier.testTag("settings_receiver_save"),
         )
     }
-    SettingsGroup("2 · First sync date") {
-        SettingsDateRow("Include records starting", state.hubActivationDate, TimeTrackerTestTags.SETTINGS_HUB_ACTIVATION_FIELD) {
-            viewModel.setHubActivationDate(it)
-        }
-    }
-    SettingsNote("The first sync date saves when you choose it. Earlier history remains on this phone.")
-    SettingsGroup("3 · Verify the connection") {
-        SettingsLink("Connection checks", providerGateSummary(state.hubProviderGateState), "settings_hub_checks", { open("hub_checks") })
-    }
-    if (state.hubFallbackAllowed) {
-        SettingsGroup("Alternative connection") {
-            SettingsLink("Notion fallback", "Available after the failed OneDrive check", "settings_hub_fallback", { open("hub_fallback") })
-        }
-    }
-    if (state.hubTransport == HubTransportKind.DIRECT_NOTION && state.hubOutboxConfigured) {
-        TextButton(onClick = { viewModel.setHubTransport(HubTransportKind.DOCUMENT_TREE) }) { Text("Use OneDrive outbox") }
-    }
-    if (state.hubActivationDate.isNotBlank()) {
-        TextButton(onClick = { viewModel.setHubActivationDate("") }, modifier = Modifier.testTag("settings_hub_clear_date")) {
-            Text("Clear first sync date to pause exports")
-        }
-    }
+    SettingsNote("The credential is encrypted on this phone. Only date and project summaries are delivered.")
+    SettingsNote("All available history is included. Delivery is requested every 30 minutes while connected; Android may delay it.")
+    SettingsNote("Received means the receiver stored the records safely. Notion filing may still be pending.")
 }
 
 internal fun LazyListScope.hubChecks(state: SettingsUiState, viewModel: SettingsViewModel) {

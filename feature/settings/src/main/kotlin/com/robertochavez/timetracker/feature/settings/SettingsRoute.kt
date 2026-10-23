@@ -53,7 +53,7 @@ fun SettingsRoute(
             }
             "notifications" -> notificationSettings(state, permissions, viewModel)
             "hub" -> hubOverview(state, viewModel, onSection)
-            "hub_setup" -> block { HubSetup(state, viewModel, onSection) }
+            "hub_setup" -> block { HubSetup(state, viewModel) }
             "hub_checks" -> hubChecks(state, viewModel)
             "hub_advanced" -> hubAdvanced(state, viewModel, onSection)
             "hub_fallback" -> block { HubFallback(state, viewModel) }

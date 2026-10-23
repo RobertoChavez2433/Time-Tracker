@@ -17,21 +17,35 @@ import javax.inject.Singleton
 class NotionTokenStore @Inject constructor(@ApplicationContext context: Context) {
     private val preferences = context.getSharedPreferences("work_hub_credentials", Context.MODE_PRIVATE)
 
-    fun save(token: String) {
-        require(token.isNotBlank()) { "Notion token cannot be blank." }
-        val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
-        preferences.edit()
-            .putString(TOKEN, Base64.encodeToString(cipher.doFinal(token.trim().toByteArray()), Base64.NO_WRAP))
-            .putString(IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            .apply()
+    fun save(token: String) = saveEncrypted(token, TOKEN, IV)
+
+    fun saveReceiver(token: String, endpoint: String) = saveEncrypted(token, RECEIVER_TOKEN, RECEIVER_IV, endpoint)
+
+    fun readReceiver(endpoint: String): String? = readEncrypted(RECEIVER_TOKEN, RECEIVER_IV, endpoint)
+
+    private fun saveEncrypted(token: String, tokenKey: String, ivKey: String, endpoint: String? = null) {
+        require(token.isNotBlank()) { "Connection credential cannot be blank." }
+        val cipher = Cipher.getInstance(TRANSFORMATION).apply {
+            init(Cipher.ENCRYPT_MODE, key())
+            endpoint?.let { updateAAD(it.toByteArray(Charsets.UTF_8)) }
+        }
+        check(
+            preferences.edit()
+                .putString(tokenKey, Base64.encodeToString(cipher.doFinal(token.trim().toByteArray(Charsets.UTF_8)), Base64.NO_WRAP))
+                .putString(ivKey, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                .commit(),
+        ) { "Could not save the connection credential" }
     }
 
     @Suppress("ReturnCount")
-    fun read(): String? {
-        val encrypted = preferences.getString(TOKEN, null) ?: return null
-        val iv = preferences.getString(IV, null) ?: return null
+    fun read(): String? = readEncrypted(TOKEN, IV)
+
+    private fun readEncrypted(tokenKey: String, ivKey: String, endpoint: String? = null): String? {
+        val encrypted = preferences.getString(tokenKey, null) ?: return null
+        val iv = preferences.getString(ivKey, null) ?: return null
         val cipher = Cipher.getInstance(TRANSFORMATION).apply {
             init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
+            endpoint?.let { updateAAD(it.toByteArray(Charsets.UTF_8)) }
         }
         return String(cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP)))
     }
@@ -57,5 +71,7 @@ class NotionTokenStore @Inject constructor(@ApplicationContext context: Context)
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val TOKEN = "token"
         const val IV = "iv"
+        const val RECEIVER_TOKEN = "receiver_token"
+        const val RECEIVER_IV = "receiver_iv"
     }
 }

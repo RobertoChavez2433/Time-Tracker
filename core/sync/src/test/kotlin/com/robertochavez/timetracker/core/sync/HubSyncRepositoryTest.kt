@@ -6,12 +6,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 
+@RunWith(RobolectricTestRunner::class)
 class HubSyncRepositoryTest {
     private val clock = Clock.fixed(Instant.parse("2026-08-23T12:00:00Z"), ZoneOffset.UTC)
 
@@ -51,10 +54,10 @@ class HubSyncRepositoryTest {
         repository.discardFailed()
 
         assertEquals(HubSyncState.PENDING.name, dao.get("day:v1:2026-08-22")!!.state)
-        assertNull(dao.get("project-day:v1:site:2026-08-22"))
+        assertEquals(HubSyncState.DISCARDED.name, dao.get("project-day:v1:site:2026-08-22")!!.state)
     }
 
-    @Test fun `transient failures remain transferable until bounded attempt limit`() = runBlocking {
+    @Test fun `transient failures remain transferable across periodic retries`() = runBlocking {
         val dao = FakeHubSyncRecordDao()
         val repository = HubSyncRepository(dao, clock)
         val sourceId = "day:v1:2026-08-23"
@@ -67,12 +70,59 @@ class HubSyncRepositoryTest {
         }
         repository.transientFailure(listOf(dao.get(sourceId)!!), "temporary provider error")
 
-        assertEquals(HubSyncState.FAILED.name, dao.get(sourceId)!!.state)
-        assertEquals(emptyList<HubSyncRecordEntity>(), repository.transferable())
+        assertEquals(HubSyncState.PENDING.name, dao.get(sourceId)!!.state)
+        assertEquals(1, repository.transferable().size)
+    }
+
+    @Test fun `old transferred response receipt and failure cannot overwrite a corrected revision`() = runBlocking {
+        val dao = FakeHubSyncRecordDao()
+        val repository = HubSyncRepository(dao, clock)
+        val id = "day:v1:2026-08-23"
+        repository.enqueue(id, HubPayloadType.DAILY_SUMMARY, "{\"minutes\":1}")
+        val transmitted = dao.get(id)!!
+        repository.transferred(listOf(transmitted), "old-transfer")
+        repository.enqueue(id, HubPayloadType.DAILY_SUMMARY, "{\"minutes\":2}")
+        val corrected = dao.get(id)!!
+        repository.transferred(listOf(transmitted), "old-transfer")
+        repository.failed(listOf(transmitted), "late failure")
+        repository.transientFailure(listOf(transmitted), "late timeout")
+        repository.applyReceipt(HubReceipt("old-transfer", setOf(id), emptyMap(), clock.instant(),
+            setOf(HubRevisionReceipt(id, transmitted.revision, transmitted.contentHash))))
+        assertEquals(corrected, dao.get(id))
+        assertEquals(2L, corrected.revision)
+        assertEquals(HubSyncState.PENDING.name, corrected.state)
+    }
+
+    @Test fun `source timestamps and revision stay fixed during transfer bookkeeping`() = runBlocking {
+        val dao = FakeHubSyncRecordDao()
+        val repository = HubSyncRepository(dao, clock)
+        repository.enqueue("day", HubPayloadType.DAILY_SUMMARY, "{}")
+        val original = dao.get("day")!!
+        repository.transferred(listOf(original), "transfer")
+        repository.applyReceipt(HubReceipt("transfer", setOf("day"), emptyMap(), clock.instant(),
+            setOf(HubRevisionReceipt("day", original.revision, original.contentHash))))
+        assertEquals(original.revision, dao.get("day")!!.revision)
+        assertEquals(original.sourceTimestampEpochMillis, dao.get("day")!!.sourceTimestampEpochMillis)
+        assertEquals(HubSyncState.ACCEPTED.name, dao.get("day")!!.state)
+    }
+
+    @Test fun `deleted project days become monotonic tombstones and restoration advances again`() = runBlocking {
+        val dao = FakeHubSyncRecordDao()
+        val repository = HubSyncRepository(dao, clock)
+        repository.enqueue("project-day:v1:site:2026-08-22", HubPayloadType.PROJECT_DAY, "{\"onsiteMinutes\":90}")
+        repository.tombstoneMissingSources(emptySet())
+        val deleted = dao.get("project-day:v1:site:2026-08-22")!!
+        assertTrue(deleted.deleted)
+        assertEquals(2L, deleted.revision)
+        repository.tombstoneMissingSources(emptySet())
+        assertEquals(deleted, dao.get(deleted.sourceId))
+        repository.enqueue(deleted.sourceId, HubPayloadType.PROJECT_DAY, deleted.deterministicJson)
+        assertEquals(3L, dao.get(deleted.sourceId)!!.revision)
+        assertEquals(false, dao.get(deleted.sourceId)!!.deleted)
     }
 }
 
-private class FakeHubSyncRecordDao : HubSyncRecordDao {
+internal class FakeHubSyncRecordDao : HubSyncRecordDao {
     private val records = linkedMapOf<String, HubSyncRecordEntity>()
     private val flow = MutableStateFlow<List<HubSyncRecordEntity>>(emptyList())
 
@@ -89,6 +139,7 @@ private class FakeHubSyncRecordDao : HubSyncRecordDao {
         publish()
     }
     override suspend fun get(sourceId: String) = records[sourceId]
+    override suspend fun getAll() = records.values.toList()
     override suspend fun upsert(record: HubSyncRecordEntity) {
         records[record.sourceId] = record
         publish()
@@ -102,7 +153,7 @@ private class FakeHubSyncRecordDao : HubSyncRecordDao {
         publish()
     }
     override suspend fun deleteFailed() {
-        records.values.removeAll { it.state == HubSyncState.FAILED.name }
+        records.replaceAll { _, value -> if (value.state == HubSyncState.FAILED.name) value.copy(state = HubSyncState.DISCARDED.name) else value }
         publish()
     }
     private fun publish() {

@@ -23,11 +23,11 @@ fun DailyReport.toHubDailySummary(): HubDailySummary = HubDailySummary(
 object ProjectDaySummaryCalculator {
     fun calculate(sessions: List<WorkSiteSession>, zoneId: ZoneId, now: Instant): List<ProjectDaySummary> = sessions
         .flatMap { SessionSplitter.splitWorkSiteSessionByDay(it, zoneId, now) }
-        .filter { !it.projectNumber.isNullOrBlank() }
         .groupBy { it.workLocationId to it.date }
         .map { (key, slices) ->
             val (workLocationId, date) = key
-            val projectNumber = requireNotNull(slices.first().projectNumber)
+            // Preserve unmatched worksite totals for the receiver to clarify.
+            val projectNumber = slices.first().projectNumber.orEmpty()
             ProjectDaySummary(
                 sourceId = "project-day:v1:$workLocationId:$date",
                 date = date,

@@ -27,16 +27,21 @@ internal val SettingsUiState.hubFallbackAllowed: Boolean
     get() = hubProviderGateState == HubProviderGateState.BASIC_FAILED || hubProviderGateState == HubProviderGateState.FULL_FAILED
 
 internal val SettingsUiState.hubReady: Boolean
-    get() = hubActivationDate.isNotBlank() &&
-        when (hubTransport) {
-            HubTransportKind.DOCUMENT_TREE -> hubOutboxConfigured && hubProviderGateState == HubProviderGateState.FULL_PASSED
-            HubTransportKind.DIRECT_NOTION -> hubFallbackAllowed && hubFallbackConfigured
-        }
+    get() = when (hubTransport) {
+        HubTransportKind.RECEIVER -> hubReceiverEndpoint.isNotBlank() && hubReceiverConfigured
+        HubTransportKind.DOCUMENT_TREE -> hubOutboxConfigured && hubProviderGateState == HubProviderGateState.FULL_PASSED
+        HubTransportKind.DIRECT_NOTION -> false
+    }
 
 internal val SettingsUiState.hubConnectionLabel: String
     get() = when {
         hubReady && hubFailedCount > 0 -> "$hubFailedCount failed sync records"
-        hubReady -> if (hubTransport == HubTransportKind.DOCUMENT_TREE) "OneDrive outbox ready" else "Notion fallback configured"
+        hubReady -> when (hubTransport) {
+            HubTransportKind.RECEIVER -> "Receiver connected"
+            HubTransportKind.DOCUMENT_TREE -> "OneDrive outbox ready"
+            HubTransportKind.DIRECT_NOTION -> "Notion fallback configured"
+        }
+        hubTransport == HubTransportKind.RECEIVER -> "Receiver setup needed"
         hubTransport == HubTransportKind.DIRECT_NOTION && !hubFallbackConfigured -> "Fallback setup needed"
         !hubOutboxConfigured -> "Not connected"
         hubActivationDate.isBlank() -> "First sync date needed"

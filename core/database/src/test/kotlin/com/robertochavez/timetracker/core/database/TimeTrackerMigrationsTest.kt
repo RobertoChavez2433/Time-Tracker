@@ -38,14 +38,14 @@ class TimeTrackerMigrationsTest {
     }
 
     @Test
-    fun `schema one has twelve upgrade migrations`() {
-        assertEquals(12, TimeTrackerMigrations.ALL.size)
+    fun `schema one has thirteen upgrade migrations`() {
+        assertEquals(13, TimeTrackerMigrations.ALL.size)
     }
 
     @Test
     fun `database version includes cadence and radius migration`() {
-        assertEquals(13, TimeTrackerDatabase.VERSION)
-        TimeTrackerMigrations::class.java.getDeclaredField("MIGRATION_12_13")
+        assertEquals(14, TimeTrackerDatabase.VERSION)
+        TimeTrackerMigrations::class.java.getDeclaredField("MIGRATION_13_14")
     }
 
     @Test
@@ -70,6 +70,7 @@ class TimeTrackerMigrationsTest {
             insertVersionElevenSettings(database)
             TimeTrackerMigrations.MIGRATION_11_12.migrate(database)
             TimeTrackerMigrations.MIGRATION_12_13.migrate(database)
+            TimeTrackerMigrations.MIGRATION_13_14.migrate(database)
 
             database.query("SELECT id, label, address, latitude, longitude, radiusMeters, updatedAtEpochMillis FROM work_locations").close()
             database.query("SELECT id, atWork, updatedAtEpochMillis FROM work_presence").close()
