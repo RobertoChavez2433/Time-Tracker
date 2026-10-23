@@ -32,6 +32,13 @@ revision. Discarding failed queue entries retains revision counters; restoring
 the source or explicitly resyncing remains possible. Received means durable
 receiver storage, while downstream Notion filing may still be pending.
 
+Receiver reconfiguration, delivery/receipt handling, and full resync share one
+serialized session. A destination change waits for an in-flight response, then
+durably marks every record pending and clears old transfer IDs before replacing
+credentials or the address. This order preserves delivery if the process dies
+during setup and prevents an old destination's response from acknowledging the
+new destination's queue.
+
 Room version 14 adds revision, source timestamp, and deletion fields without
 deleting tracking data. Existing queue source timestamps initialize from their
 first queued time, not their mutable last-transfer time.

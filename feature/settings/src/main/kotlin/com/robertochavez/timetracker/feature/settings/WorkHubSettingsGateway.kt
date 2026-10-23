@@ -49,9 +49,10 @@ class RealWorkHubSettingsGateway @Inject constructor(
     }.getOrDefault(false)
     override suspend fun saveReceiver(endpoint: String, token: String) {
         val normalized = receiverEndpoint(endpoint)
-        tokenStore.saveReceiver(token, normalized)
-        settingsStore.setReceiverEndpoint(normalized)
-        coordinator.queueFullResync()
+        coordinator.reconfigureReceiver {
+            tokenStore.saveReceiver(token, normalized)
+            settingsStore.setReceiverEndpoint(normalized)
+        }
     }
     override fun setActivationDate(value: LocalDate?) = settingsStore.setActivationDate(value)
     override fun setOutboxTree(uri: Uri) = settingsStore.setOutboxTree(uri)

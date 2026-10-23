@@ -149,7 +149,7 @@ internal class FakeHubSyncRecordDao : HubSyncRecordDao {
         publish()
     }
     override suspend fun markAllPending() {
-        records.replaceAll { _, value -> value.copy(state = HubSyncState.PENDING.name, sanitizedError = null) }
+        records.replaceAll { _, value -> value.copy(state = HubSyncState.PENDING.name, transferId = null, sanitizedError = null) }
         publish()
     }
     override suspend fun deleteFailed() {

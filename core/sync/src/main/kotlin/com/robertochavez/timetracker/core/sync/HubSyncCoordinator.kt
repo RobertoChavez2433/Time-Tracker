@@ -3,8 +3,6 @@ package com.robertochavez.timetracker.core.sync
 import com.robertochavez.timetracker.core.database.entity.HubSyncRecordEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -16,11 +14,11 @@ class HubSyncCoordinator @Inject constructor(
     private val documentTreeTransport: DocumentTreeHubSyncTransport,
     private val summaryEnqueuer: HubSummaryEnqueuer,
     private val receiverTransport: ReceiverHubSyncTransport,
+    private val deliverySession: HubDeliverySession,
 ) {
-    private val syncMutex = Mutex()
     fun observeStatus(): Flow<HubSyncStatus> = repository.observeStatus()
 
-    suspend fun syncNow(): HubTransferResult? = syncMutex.withLock { syncLocked() }
+    suspend fun syncNow(): HubTransferResult? = deliverySession.run { syncLocked() }
 
     private suspend fun syncLocked(): HubTransferResult? {
         val transport = selectedTransport()
@@ -63,22 +61,22 @@ class HubSyncCoordinator @Inject constructor(
             }
             .getOrThrow()
 
-    suspend fun ingestReceipts(): Int {
+    suspend fun ingestReceipts(): Int = deliverySession.run {
         val receipts = selectedTransport().readReceipts()
         receipts.forEach { repository.applyReceipt(it) }
-        return receipts.size
+        receipts.size
     }
 
     fun verifyDocumentProvider(): Boolean = documentTreeTransport.runBasicProviderCheck().also(settingsStore::recordBasicProviderCheck)
 
     fun recordFullProviderGate(passed: Boolean) = settingsStore.recordFullProviderGate(passed)
 
-    suspend fun fullResync(): HubTransferResult? {
-        queueFullResync()
-        return syncNow()
+    suspend fun fullResync(): HubTransferResult? = deliverySession.run {
+        repository.fullResync()
+        syncLocked()
     }
 
-    suspend fun queueFullResync() = repository.fullResync()
+    suspend fun reconfigureReceiver(saveConnection: () -> Unit) = deliverySession.reconfigure(saveConnection)
 
     suspend fun discardFailed() = repository.discardFailed()
 

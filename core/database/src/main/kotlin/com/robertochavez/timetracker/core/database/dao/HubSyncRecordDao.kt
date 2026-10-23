@@ -55,7 +55,7 @@ interface HubSyncRecordDao {
     @Query("DELETE FROM hub_sync_records")
     suspend fun deleteAll()
 
-    @Query("UPDATE hub_sync_records SET state = 'PENDING', sanitizedError = NULL")
+    @Query("UPDATE hub_sync_records SET state = 'PENDING', transferId = NULL, sanitizedError = NULL")
     suspend fun markAllPending()
 
     // Retain the revision counter when the user discards a failed transfer.
